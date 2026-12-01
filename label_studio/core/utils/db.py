@@ -1,10 +1,12 @@
 import itertools
 import logging
 import time
-from typing import Dict, Optional, TypeVar
+from typing import Any, Dict, Optional, TypeVar
 
+from django.core.files.storage import Storage
 from django.db import IntegrityError, OperationalError, connection, models, transaction
 from django.db.models import Model, QuerySet, Subquery
+from django.db.models.fields.files import FieldFile
 from django.db.models.signals import post_migrate
 from django.db.utils import DatabaseError, ProgrammingError
 from django.dispatch import receiver
@@ -270,3 +272,46 @@ def signal_clear_column_presence_cache(**_kwargs):
     so that the next migration can introspect the new column using has_column_cached()."""
     logger.debug('Clearing column presence cache in post_migrate signal')
     _column_presence_cache.clear()
+
+
+def delete_stored_file_on_commit(storage: Storage, name: Optional[str], using: Optional[str] = None) -> None:
+    """Delete a FileField's file from its storage once the deletion of its record is committed.
+
+    A rolled-back deletion keeps the file; a file that cannot be deleted is logged rather than failing the deletion.
+    """
+    if not name:
+        return
+    transaction.on_commit(lambda: _delete_stored_file(storage, name), using=using)
+
+
+def _delete_stored_file(storage: Storage, name: str) -> None:
+    try:
+        storage.delete(name)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning('Failed to delete stored file %s: %s', name, exc)
+
+
+def lock_stored_file_name(instance: Model, using: Optional[str] = None, field: str = 'file') -> None:
+    """Lock a record that is being deleted and read its current file name onto it, from a pre_delete receiver.
+
+    Django deletes the copy of the record it looked up, so without this a file recorded after that lookup would outlive
+    the record. The lock lasts until the deletion ends, so a publication waits for it (see publish_stored_file).
+    """
+    rows = type(instance)._base_manager.using(using).select_for_update().filter(pk=instance.pk)
+    setattr(instance, field, rows.values_list(field, flat=True).first())
+
+
+def publish_stored_file(instance: Model, stored: FieldFile, **fields: Any) -> bool:
+    """Record a file already in storage, and any other fields, on its record, unless the record has been deleted.
+
+    A deleted record cannot take the file with it, so the file is deleted here instead. Returns whether the record
+    was updated.
+    """
+    rows = type(instance)._base_manager.using(instance._state.db).filter(pk=instance.pk)
+    if rows.update(**{stored.field.name: stored.name}, **fields):
+        return True
+    logger.info(
+        '%s %s was deleted while its file was being stored; the file is not kept', type(instance).__name__, instance.pk
+    )
+    _delete_stored_file(stored.storage, stored.name)
+    return False

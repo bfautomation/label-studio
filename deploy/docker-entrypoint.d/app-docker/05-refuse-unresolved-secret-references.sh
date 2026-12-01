@@ -1,0 +1,1 @@
+../common/05-refuse-unresolved-secret-references.sh
