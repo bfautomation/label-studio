@@ -10,12 +10,12 @@ from typing import Any
 
 import ujson as json
 from core.utils.common import load_func
-from core.utils.db import delete_stored_file_on_commit
+from core.utils.db import delete_stored_file_on_commit, lock_stored_file_name
 from core.utils.io import get_all_files_from_dir, get_temp_dir, path_to_open_binary_file
 from data_export.functions import converter_http_session
 from django.conf import settings
 from django.db import models
-from django.db.models.signals import post_delete, post_save
+from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
 from django.utils.translation import gettext_lazy as _
 from io_storages.localfiles.functions import project_local_files_resolver
@@ -90,6 +90,11 @@ def set_export_default_name(sender, instance, created, **kwargs):
     if created and not instance.title:
         instance.title = instance.get_default_title()
         instance.save()
+
+
+@receiver(pre_delete, sender=Export)
+def lock_export_file(sender: type[Export], instance: Export, **kwargs: Any) -> None:
+    lock_stored_file_name(instance, using=kwargs.get('using'))
 
 
 @receiver(post_delete, sender=Export)
@@ -228,6 +233,11 @@ class ConvertedFormat(models.Model):
 
     def delete(self, *args, **kwargs):
         super().delete(*args, **kwargs)
+
+
+@receiver(pre_delete, sender=ConvertedFormat)
+def lock_converted_format_file(sender: type[ConvertedFormat], instance: ConvertedFormat, **kwargs: Any) -> None:
+    lock_stored_file_name(instance, using=kwargs.get('using'))
 
 
 @receiver(post_delete, sender=ConvertedFormat)

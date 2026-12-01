@@ -1,11 +1,13 @@
 import os
 import threading
+from importlib import import_module
 from pathlib import Path
 from typing import Any, Callable, NoReturn
 
 import pytest
 from data_export.models import ConvertedFormat, Export
 from data_import.models import FileUpload
+from django.conf import settings as django_settings
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, connection, connections, transaction
 from django.db.models.deletion import Collector
@@ -18,6 +20,10 @@ from projects.models import Project
 from projects.tests.factories import ProjectFactory
 from pytest_django import DjangoCaptureOnCommitCallbacks
 from pytest_django.fixtures import SettingsWrapper
+
+# Some models are registered only once the URLs are loaded, as on the app's first request. A transaction test needs all
+# of them, or Django cannot empty the database after it when this file runs on its own.
+import_module(django_settings.ROOT_URLCONF)
 
 pytestmark = pytest.mark.django_db
 

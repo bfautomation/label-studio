@@ -62,10 +62,12 @@ def annotate_skipped_annotations_number(queryset):
 
 @contextmanager
 def signals_disconnected_except_file_cleanup() -> Iterator[None]:
-    """Disconnect every model signal, as bulk deletions do, except the receivers that delete a record's stored files.
+    """Disconnect every model signal, as bulk deletions do, except the receivers that delete a record's stored files
+    and those that lock a record to read its current file name first.
 
-    Django then schedules the files of exactly the records it deletes, so a record added while the deletion runs is
-    never deleted without its file. Use it inside the transaction that deletes: the files go once that commits.
+    Django then schedules the files of exactly the records it deletes, so a record added, or a file recorded, while the
+    deletion runs is never deleted without its file. Use it inside the transaction that deletes: the files go once that
+    commits.
     """
     from core.utils.common import temporary_disconnect_all_signals
     from data_export.models import (
@@ -73,6 +75,8 @@ def signals_disconnected_except_file_cleanup() -> Iterator[None]:
         Export,
         cleanup_converted_format_file,
         cleanup_export_file,
+        lock_converted_format_file,
+        lock_export_file,
     )
     from data_import.models import (
         DocumentConversionArtifact,
@@ -80,14 +84,16 @@ def signals_disconnected_except_file_cleanup() -> Iterator[None]:
         cleanup_document_conversion_artifact_files,
         cleanup_file_upload_file,
     )
-    from django.db.models.signals import post_delete
+    from django.db.models.signals import post_delete, pre_delete
 
     with temporary_disconnect_all_signals():
-        for receiver, sender in (
-            (cleanup_file_upload_file, FileUpload),
-            (cleanup_document_conversion_artifact_files, DocumentConversionArtifact),
-            (cleanup_export_file, Export),
-            (cleanup_converted_format_file, ConvertedFormat),
+        for signal, receiver, sender in (
+            (pre_delete, lock_export_file, Export),
+            (pre_delete, lock_converted_format_file, ConvertedFormat),
+            (post_delete, cleanup_file_upload_file, FileUpload),
+            (post_delete, cleanup_document_conversion_artifact_files, DocumentConversionArtifact),
+            (post_delete, cleanup_export_file, Export),
+            (post_delete, cleanup_converted_format_file, ConvertedFormat),
         ):
-            post_delete.connect(receiver, sender=sender)
+            signal.connect(receiver, sender=sender)
         yield

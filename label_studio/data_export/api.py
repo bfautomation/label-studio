@@ -10,6 +10,7 @@ from core.feature_flags import flag_set
 from core.permissions import all_permissions
 from core.redis import start_job_async_or_sync
 from core.utils.common import batch
+from core.utils.db import publish_stored_file
 from django.conf import settings
 from django.core.files import File
 from django.core.files.storage import FileSystemStorage
@@ -628,9 +629,10 @@ def async_convert(converted_format_id, export_type, project, hostname, download_
     file_name = f'project-{project.id}-at-{now.strftime("%Y-%m-%d-%H-%M")}-{md5[0:8]}.{ext}'
     file_path = f'{project.id}/{file_name}'  # finally file will be in settings.DELAYED_EXPORT_DIR/project.id/file_name
     file_ = File(converted_file, name=file_path)
-    converted_format.file.save(file_path, file_)
+    converted_format.file.save(file_path, file_, save=False)
     converted_format.status = ConvertedFormat.Status.COMPLETED
-    converted_format.save(update_fields=['file', 'status'])
+    # the project or export may have been deleted during the conversion; then the file is not kept
+    publish_stored_file(converted_format, converted_format.file, status=converted_format.status)
 
 
 def set_convert_background_failure(job, connection, type, value, traceback_obj):

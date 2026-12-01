@@ -9,6 +9,7 @@ from functools import reduce
 from core.feature_flags import flag_set
 from core.redis import redis_connected, start_job_async_or_sync
 from core.utils.common import batch
+from core.utils.db import publish_stored_file
 from core.utils.io import (
     get_all_dirs_from_dir,
     get_all_files_from_dir,
@@ -361,9 +362,10 @@ class ExportMixin:
         file_name = f'project-{self.project.id}-at-{now.strftime("%Y-%m-%d-%H-%M")}-{md5[0:8]}.json'
         file_path = f'{self.project.id}/{file_name}'  # finally file will be in settings.DELAYED_EXPORT_DIR/self.project.id/file_name
         file_ = File(file, name=file_path)
-        self.file.save(file_path, file_)
+        self.file.save(file_path, file_, save=False)
         self.md5 = md5
-        self.save(update_fields=['file', 'md5', 'counters'])
+        # the export may have been deleted while it ran; then the file is not kept
+        publish_stored_file(self, self.file, md5=md5, counters=self.counters)
 
     def export_to_file(self, task_filter_options=None, annotation_filter_options=None, serialization_options=None):
         logger.debug(
@@ -386,15 +388,14 @@ class ExportMixin:
                 self.save_file(file, md5)
 
             self.status = self.Status.COMPLETED
-            self.save(update_fields=['status'])
 
         except Exception as e:
             self.status = self.Status.FAILED
-            self.save(update_fields=['status'])
             logger.exception('Export was failed: %s', e)
         finally:
             self.finished_at = datetime.now()
-            self.save(update_fields=['finished_at'])
+            # updates nothing if the export was deleted while it ran
+            type(self)._base_manager.filter(pk=self.pk).update(status=self.status, finished_at=self.finished_at)
 
     def run_file_exporting(self, task_filter_options=None, annotation_filter_options=None, serialization_options=None):
         if self.status == self.Status.IN_PROGRESS:
