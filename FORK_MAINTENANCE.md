@@ -68,9 +68,9 @@ the tests that use them when merging upstream changes to those tests.
 
 `deploy/app-service/qualify.sh IMAGE` runs an image in a local copy of its Azure App Service runtime (see
 [`deploy/app-service/README.md`](deploy/app-service/README.md)) and checks serving, security headers, database TLS,
-Blob storage, media, persistence across container replacement, that the app looks up no names outside it, that the
-container refuses to start on an unresolved secret reference, and that failed and timed-out requests are logged
-without their query string.
+Blob storage, media, persistence across container replacement, that the app's Python code looks up no names outside
+it, that the container refuses to start on an unresolved secret reference, and that failed and timed-out requests are
+logged without their query string.
 `azure-pipelines-image.yml` runs it on every push to `main` and publishes the image only after approval. Run it on a
 freshly built image before merging an upstream update.
 

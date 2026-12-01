@@ -34,9 +34,10 @@ certificate authority unless you trust `.certs/ca.crt`. Sign in with `LABEL_STUD
 `docker compose up -d` without `--build`.
 
 The app trusts only the harness CA, so an unexpected outbound HTTPS call fails instead of leaving the machine.
-The proof is separate: `egress/sitecustomize.py` (harness only) records every name the app's Python processes look
-up, and `smoke.sh` fails if any of them lies outside the harness. It does not see connections made by IP address or
-names resolved outside Python.
+The proof is separate: `egress/sitecustomize.py` (harness only) records every name the app's Python code looks up
+through Python's socket module, including names given straight to a connection, and `smoke.sh` fails if any of them
+lies outside the harness. It does not see connections made by IP address, or names resolved outside Python, such as by
+the database driver's C library.
 
 ## Image pipeline
 

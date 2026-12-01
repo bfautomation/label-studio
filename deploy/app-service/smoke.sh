@@ -179,13 +179,19 @@ done
 [[ ${#leaked[@]} == 0 ]] && pass "app and front door logs hold no secrets" \
   || fail "app and front door logs hold no secrets: ${leaked[*]}"
 
-# every name the app's Python code looked up since it started must belong to the harness (see egress/sitecustomize.py)
+# every name the app's Python code looked up through the socket module since it started must belong to the harness
+# (see egress/sitecustomize.py)
+# a URL import makes the app's SSRF check look the host up with gethostbyname, which getaddrinfo does not report;
+# frontdoor resolves to a harness address, which the check refuses, so nothing is fetched
+api -o /dev/null --data-urlencode "url=https://frontdoor:8443/lookup-sentinel.json" \
+  "$BASE_URL/api/projects/$project_id/import"
 blob_host=$AZURE_BLOB_ACCOUNT_NAME.blob.core.windows.net
 lookups=$(docker compose exec -T app cat /tmp/outbound-lookups.log) || fail "lookup log readable"
 # the storage checks above made the app look up the storage name, so a log without it is not recording
 grep -qxF "$blob_host" <<<"$lookups" || fail "lookup log records the storage lookups"
-outside=$(sort -u <<<"$lookups" | grep -vxF -e db -e "$blob_host" || true)
-[[ -z $outside ]] && pass "app looked up no names outside the harness" \
-  || fail "app looked up no names outside the harness: $(tr '\n' ' ' <<<"$outside")"
+grep -qxF frontdoor <<<"$lookups" || fail "lookup log records the URL-import lookup"
+outside=$(sort -u <<<"$lookups" | grep -vxF -e db -e "$blob_host" -e frontdoor || true)
+[[ -z $outside ]] && pass "app's Python code looked up no names outside the harness" \
+  || fail "app's Python code looked up no names outside the harness: $(tr '\n' ' ' <<<"$outside")"
 
 echo "All smoke checks passed against $BASE_URL"
