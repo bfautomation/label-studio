@@ -10,7 +10,8 @@ set -a
 source .env
 set +a
 
-BASE_URL=${HARNESS_BASE_URL:-https://localhost:${HARNESS_HTTPS_PORT:-8443}}
+# the front door of the harness the Compose commands below act on, so requests and container checks reach the same one
+BASE_URL=https://localhost:${HARNESS_HTTPS_PORT:-8443}
 CA_CERT=$(pwd)/.certs/ca.crt
 COOKIES=$(mktemp)
 VISITOR=$(mktemp)
