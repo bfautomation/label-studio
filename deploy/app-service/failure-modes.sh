@@ -18,7 +18,13 @@ BASE_URL=https://localhost:$HARNESS_HTTPS_PORT
 CA_CERT=$(pwd)/.certs/ca.crt
 VISITOR=$(mktemp)
 TIMEOUT_PROBE=label-studio-timeout-probe-$$
-trap 'rm -f "$VISITOR"; docker rm -f "$TIMEOUT_PROBE" >/dev/null 2>&1; remove_disposable_harness' EXIT
+one_offs=()
+clean_up() {
+  rm -f "$VISITOR"
+  docker rm -f "$TIMEOUT_PROBE" ${one_offs[@]+"${one_offs[@]}"} >/dev/null 2>&1 || true
+  remove_disposable_harness
+}
+trap clean_up EXIT
 
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $*" >&2; exit 1; }
@@ -42,26 +48,41 @@ reference='@Microsoft.KeyVault(SecretUri=https://example.vault.azure.net/secrets
 first_admin=first-admin-$(date +%s)@example.com
 first_admin_password=$(openssl rand -hex 12)
 replace_app() { env "$@" docker compose up -d --force-recreate --no-deps app >/dev/null 2>&1; }
+# starts the app image with COMMAND in a container beside the app's and records it for removal
+run_app_command() {
+  local command=$1
+  shift
+  container=$(env "$@" docker compose run -d --no-deps app "$command" 2>/dev/null) && one_offs+=("$container")
+}
 refuses_to_start() {
   local state=
   for _ in $(seq 30); do
-    state=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$(docker compose ps -aq app)")
+    state=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$1")
     [[ $state == exited* ]] && break
     sleep 2
   done
-  [[ $state == 'exited 1' ]] && docker compose logs app 2>&1 | grep -q "unresolved Key Vault reference: .*$1"
+  [[ $state == 'exited 1' ]] && docker logs "$1" 2>&1 | grep -q "unresolved Key Vault reference: .*$2"
 }
 user_count() {
   docker compose exec -T db psql -U labelstudio -d labelstudio -tAc "SELECT count(*) FROM htx_user WHERE email = '$1'"
 }
 
 replace_app LABEL_STUDIO_USERNAME="$first_admin" LABEL_STUDIO_PASSWORD="$reference"
-refuses_to_start LABEL_STUDIO_PASSWORD && [[ $(user_count "$first_admin") == 0 ]] \
+refuses_to_start "$(docker compose ps -aq app)" LABEL_STUDIO_PASSWORD && [[ $(user_count "$first_admin") == 0 ]] \
   && pass "unresolved first-admin password: refuses to start, no admin created" \
   || fail "unresolved first-admin password: refuses to start, no admin created"
 replace_app SECRET_KEY="$reference"
-refuses_to_start SECRET_KEY && pass "unresolved signing key: refuses to start" \
+refuses_to_start "$(docker compose ps -aq app)" SECRET_KEY && pass "unresolved signing key: refuses to start" \
   || fail "unresolved signing key: refuses to start"
+
+# the same whatever command starts Label Studio: the image's default command creates the first admin too
+run_app_command label-studio LABEL_STUDIO_USERNAME="$first_admin" LABEL_STUDIO_PASSWORD="$reference"
+refuses_to_start "$container" LABEL_STUDIO_PASSWORD && [[ $(user_count "$first_admin") == 0 ]] \
+  && pass "default command, unresolved first-admin password: refuses to start, no admin created" \
+  || fail "default command, unresolved first-admin password: refuses to start, no admin created"
+run_app_command label-studio-migrate SECRET_KEY="$reference"
+refuses_to_start "$container" SECRET_KEY && pass "migration command, unresolved signing key: refuses to start" \
+  || fail "migration command, unresolved signing key: refuses to start"
 
 replace_app LABEL_STUDIO_USERNAME="$first_admin" LABEL_STUDIO_PASSWORD="$first_admin_password"
 healthy || fail "starts once the reference resolves"

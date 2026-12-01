@@ -73,7 +73,9 @@ App Service copies it. The remaining app settings:
 
 When App Service cannot resolve a Key Vault reference, it passes the reference's own text, `@Microsoft.KeyVault(…)`,
 as the setting's value. That text would become the admin's password or the key that signs sessions, so the container
-refuses to start while any setting holds it, and names those settings in its log (`failure-modes.sh` checks this).
+refuses to start Label Studio while any setting holds it, whatever command starts it, and names those settings in its
+log (`failure-modes.sh` checks this). The image's nginx-only mode (`nginx`) reads none of these settings and is not
+guarded.
 App Service fetches references again whenever the app restarts or its configuration changes, and otherwise every 24
 hours: once the app can read the secrets, restart it.
 
